@@ -2,8 +2,9 @@
 # End-to-end capture test on a booted emulator.
 set -x
 
-PKG=com.zoxo7777.camerar.debug
+PKG=${PKG:-com.zoxo7777.camerar.debug}
 ACT=$PKG/com.zoxo7777.camerar.MainActivity
+APK=${APK:-app/build/outputs/apk/debug/app-debug.apk}
 
 wait_for() {  # wait_for <grep pattern> <timeout seconds>
     for _ in $(seq 1 "$2"); do
@@ -33,7 +34,7 @@ shot() {  # shot <file name>
     adb pull "/sdcard/$1.png" "$1.png"
 }
 
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb install -r "$APK"
 adb shell pm grant "$PKG" android.permission.CAMERA
 adb shell pm grant "$PKG" android.permission.RECORD_AUDIO
 adb logcat -c

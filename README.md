@@ -2,6 +2,8 @@
 
 A native Android camera built for the **Redmi Note 10S** (and any Android 8+ phone), with an iOS-style interface and real, on-device computational photography.
 
+<p align="center"><img src="docs/screenshot.png" width="300" alt="Camera R running on a Pixel 6 emulator"></p>
+
 **Download the APK:** [github.com/zoxo7777/AI-Camera-R/releases/latest](https://github.com/zoxo7777/AI-Camera-R/releases/latest) → `CameraR.apk`
 
 > GitHub Actions builds every push to `main` and replaces the APK in the `latest` release.
@@ -11,7 +13,7 @@ A native Android camera built for the **Redmi Note 10S** (and any Android 8+ pho
 ## What it does
 
 ### Photos
-- **64MP mode** — asks the camera for the largest JPEG stream the sensor exposes, which on the Note 10S is the full 64MP HM2 output (9248 × 6936), not a 12MP upscale.
+- **64MP mode** — asks the camera for the largest JPEG stream the sensor exposes instead of a 12MP upscale. On the Note 10S that is the 64MP HM2 mode when MIUI exposes it to third-party apps; the app always reports the resolution it actually saved, so you can see if the phone handed back less.
 - **AI Enhance** — a real pixel pipeline, 100% offline:
   - auto white balance measured from near-grey pixels, so skin and whites stay neutral and a colourful scene cannot tint them
   - filmic tone curve with a soft highlight shoulder
