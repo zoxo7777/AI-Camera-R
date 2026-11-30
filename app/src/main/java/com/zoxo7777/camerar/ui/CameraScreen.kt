@@ -340,9 +340,14 @@ fun CameraScreen() {
                                     busyProgress = progress
                                 }
                             }
-                            frames.forEach { it.delete() }
                             if (result.ok) {
+                                frames.forEach { it.delete() }
                                 savePhoto(out, "IMG_$stamp.jpg", result)
+                            } else if (frames.isNotEmpty()) {
+                                // Never drop the shot: keep the sharpest available frame.
+                                toast = "Saved single frame (merge failed)"
+                                savePhoto(frames.first(), "IMG_$stamp.jpg", PhotoProcessor.Result(true, 0, 0))
+                                frames.drop(1).forEach { it.delete() }
                             } else {
                                 toast = "Night capture failed"
                             }
@@ -361,11 +366,19 @@ fun CameraScreen() {
                                     night = false
                                 ) { progress -> busyProgress = progress }
                             }
-                            raw.delete()
                             if (result.ok) {
+                                raw.delete()
                                 savePhoto(out, "IMG_$stamp.jpg", result)
                             } else {
-                                toast = "Processing failed"
+                                // Enhancement needs a full-resolution bitmap; on a 64MP
+                                // frame that can exceed the heap. Keep the original rather
+                                // than deleting the only copy.
+                                toast = if (mode == CaptureMode.PRO) {
+                                    "Saved 64MP (enhancement skipped, low memory)"
+                                } else {
+                                    "Saved (enhancement skipped)"
+                                }
+                                savePhoto(raw, "IMG_$stamp.jpg", PhotoProcessor.Result(true, 0, 0))
                             }
                         }
 

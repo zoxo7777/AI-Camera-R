@@ -37,15 +37,12 @@ object PhotoProcessor {
         }
 
         var bitmap: Bitmap? = null
-        var wasDownsampled = false
         try {
-            bitmap = runCatching { decode(source, if (night) NIGHT_MAX_PIXELS else FULL_MAX_PIXELS) }
-                .getOrNull()
-            if (bitmap == null) {
-                wasDownsampled = true
-                bitmap = runCatching { decode(source, 16_000_000L) }.getOrNull()
-            }
-            val bmp = bitmap ?: return Result(false, 0, 0)
+            // Decode at full resolution. If the phone cannot hold the pixels we fail
+            // cleanly and the caller keeps the untouched capture instead of losing it.
+            bitmap = runCatching { decode(source, FULL_MAX_PIXELS) }.getOrNull()
+                ?: return Result(false, 0, 0)
+            val bmp = bitmap
             processInPlace(bmp, strength, night, onProgress)
             dest.outputStream().use { out ->
                 bmp.compress(Bitmap.CompressFormat.JPEG, 95, out)
@@ -53,9 +50,10 @@ object PhotoProcessor {
             copyExif(source, dest)
             return Result(true, bmp.width, bmp.height)
         } catch (e: OutOfMemoryError) {
-            wasDownsampled = true
+            dest.delete()
             return Result(false, 0, 0)
         } catch (e: Exception) {
+            dest.delete()
             return Result(false, 0, 0)
         } finally {
             bitmap?.recycle()

@@ -37,7 +37,7 @@ A native Android camera built for the **Redmi Note 10S** (and any Android 8+ pho
 
 | Claim | Reality |
 |---|---|
-| 64MP stills | Yes, via the sensor's full-resolution JPEG stream. Processing happens at full resolution, with an automatic 16MP fallback if the phone runs out of heap. |
+| 64MP stills | Yes, via the sensor's full-resolution JPEG stream. Enhance runs at full resolution when the heap allows; if a 64MP bitmap would not fit in memory the app saves the untouched 64MP capture and says so, rather than downscaling or dropping the shot. |
 | 4K 60 | The Note 10S (Helio G95) does **not** support 4K 60 recording. The chip is disabled and labelled "Not supported". 1080p 60 works if the encoder allows it. |
 | "AI" | Local computational photography — no cloud, no account, no network permission. |
 | Night mode | Real 3-frame merge, not a brightness filter. Hold still for about a second. |
