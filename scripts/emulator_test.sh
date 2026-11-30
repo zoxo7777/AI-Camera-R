@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# End-to-end capture test on a booted emulator.
+set -x
+
+PKG=com.zoxo7777.camerar.debug
+ACT=$PKG/com.zoxo7777.camerar.MainActivity
+
+wait_for() {  # wait_for <grep pattern> <timeout seconds>
+    for _ in $(seq 1 "$2"); do
+        if adb logcat -d -s CameraR:D | grep -q "$1"; then
+            return 0
+        fi
+        sleep 1
+    done
+    echo "TIMEOUT waiting for: $1"
+    return 1
+}
+
+wait_count() {  # wait_count <grep pattern> <count> <timeout seconds>
+    for _ in $(seq 1 "$3"); do
+        found=$(adb logcat -d -s CameraR:D | grep -c "$1" || true)
+        if [ "${found:-0}" -ge "$2" ]; then
+            return 0
+        fi
+        sleep 1
+    done
+    echo "TIMEOUT waiting for $2 x $1"
+    return 1
+}
+
+shot() {  # shot <file name>
+    adb shell screencap -p "/sdcard/$1.png"
+    adb pull "/sdcard/$1.png" "$1.png"
+}
+
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb shell pm grant "$PKG" android.permission.CAMERA
+adb shell pm grant "$PKG" android.permission.RECORD_AUDIO
+adb logcat -c
+adb shell am start -n "$ACT"
+
+wait_for "ready for capture" 60
+sleep 3
+shot 01-photo-mode
+
+# Single photo with AI enhance
+python3 scripts/ui_tap.py desc Shutter
+sleep 3
+shot 02-processing
+wait_for "savePhoto IMG_" 120
+sleep 3
+shot 03-after-photo
+
+# Night mode: three stacked frames
+python3 scripts/ui_tap.py text NIGHT
+wait_for "bound mode=NIGHT" 40
+sleep 2
+python3 scripts/ui_tap.py desc Shutter
+sleep 3
+shot 04-night-processing
+wait_count "savePhoto IMG_" 2 180
+sleep 2
+shot 05-after-night
+
+# Video record
+python3 scripts/ui_tap.py text VIDEO
+wait_for "bound mode=VIDEO" 40
+sleep 2
+python3 scripts/ui_tap.py desc Shutter
+sleep 6
+shot 06-recording
+python3 scripts/ui_tap.py desc "Stop recording"
+wait_for "savePhoto VID_" 60
+sleep 2
+shot 07-after-video
+
+echo "=== files ==="
+adb shell ls -l /sdcard/DCIM/CameraR || true
+adb shell content query --uri content://media/external/images/media \
+    --projection _display_name,_size,width,height || true
+adb shell content query --uri content://media/external/video/media \
+    --projection _display_name,duration,width,height || true
+adb pull /sdcard/DCIM/CameraR ./captured || true
+
+echo "=== app log ==="
+adb logcat -d -s CameraR:D CameraR:E CameraX:W Camera2:E AndroidRuntime:E > logcat.txt || true
+cat logcat.txt
+adb shell pidof "$PKG" || true

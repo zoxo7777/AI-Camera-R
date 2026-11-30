@@ -124,6 +124,7 @@ fun CameraScreen() {
 
     var previewReady by remember { mutableStateOf(false) }
     var cameraReady by remember { mutableStateOf(false) }
+    var rebindTick by remember { mutableIntStateOf(0) }
     var zoom by remember { mutableStateOf(1f) }
     var zoomMin by remember { mutableStateOf(1f) }
     var zoomMax by remember { mutableStateOf(1f) }
@@ -195,7 +196,10 @@ fun CameraScreen() {
         }
     }
 
-    LaunchedEffect(previewReady, mode, front, aspect, settings.videoFps, settings.videoQuality, settings.stabilization) {
+    LaunchedEffect(
+        previewReady, mode, front, aspect, settings.videoFps, settings.videoQuality,
+        settings.stabilization, rebindTick
+    ) {
         if (!previewReady || recording) return@LaunchedEffect
         cameraReady = false
         val quality = if (settings.videoQuality == "UHD") Quality.UHD else Quality.FHD
@@ -320,7 +324,10 @@ fun CameraScreen() {
             } else {
                 controller.stopRecording()
             }
-        } else if (!isBusy && cameraReady && countdown == null) {
+        } else if (!isBusy && countdown == null && !cameraReady) {
+            toast = "Camera is warming up"
+            rebindTick++
+        } else if (!isBusy && countdown == null) {
             scope.launch {
                 if (settings.timerSeconds > 0) {
                     for (tick in settings.timerSeconds downTo 1) {
@@ -667,7 +674,7 @@ fun CameraScreen() {
                 ShutterButton(
                     recording = recording,
                     videoMode = mode == CaptureMode.VIDEO,
-                    enabled = if (recording) true else cameraReady && !isBusy && countdown == null,
+                    enabled = if (recording) true else !isBusy && countdown == null,
                     onClick = onShutter
                 )
 
