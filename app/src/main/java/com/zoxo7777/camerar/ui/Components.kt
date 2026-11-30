@@ -42,10 +42,12 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zoxo7777.camerar.CaptureMode
+import com.zoxo7777.camerar.camera.LensInfo
 
 @Composable
 fun GlassIconButton(
@@ -135,8 +137,10 @@ fun ModeSelector(
     enabled: Boolean,
     onMode: (CaptureMode) -> Unit
 ) {
+    // Equal widths keep every label on screen, even on narrow phones and when
+    // the system navigation bar takes part of the bottom safe area.
     Row(
-        horizontalArrangement = Arrangement.spacedBy(24.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         CaptureMode.entries.forEach { item ->
@@ -145,16 +149,93 @@ fun ModeSelector(
                 text = item.label,
                 color = when {
                     active -> CameraYellow
-                    enabled -> Color.White.copy(alpha = 0.7f)
-                    else -> Color.White.copy(alpha = 0.3f)
+                    enabled -> Color.White.copy(alpha = 0.78f)
+                    else -> Color.White.copy(alpha = 0.32f)
                 },
-                fontSize = if (active) 14.sp else 13.sp,
+                fontSize = if (active) 13.5.sp else 12.5.sp,
                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                letterSpacing = 1.1.sp,
+                letterSpacing = 0.7.sp,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                softWrap = false,
                 modifier = Modifier
+                    .weight(1f)
                     .clickable(enabled = enabled, onClick = { onMode(item) })
-                    .padding(horizontal = 2.dp, vertical = 10.dp)
+                    .padding(vertical = 10.dp)
             )
+        }
+    }
+}
+
+private data class LensOption(
+    val label: String,
+    val lensId: String?,
+    val zoom: Float,
+    val isMacro: Boolean = false
+)
+
+/**
+ * Physical lenses first (ultra-wide, main, macro), then digital zoom positions.
+ * `lensId == null` means the default back camera, which is the main lens.
+ */
+@Composable
+fun LensSelector(
+    lenses: List<LensInfo>,
+    activeLensId: String?,
+    zoom: Float,
+    zoomMax: Float,
+    enabled: Boolean = true,
+    onSelect: (String?, Float) -> Unit
+) {
+    val main = lenses.firstOrNull { it.isMain }
+    val options = buildList {
+        lenses.filter { it.isUltraWide }.forEach { add(LensOption(it.label, it.id, 1f)) }
+        if (main != null) {
+            add(LensOption("1×", null, 1f))
+            listOf(2f, 3f, 5f).forEach { candidate ->
+                if (candidate <= zoomMax + 0.01f) add(LensOption("${candidate.toInt()}×", null, candidate))
+            }
+        }
+        lenses.filter { it.isMacro }
+            .forEach { add(LensOption("Macro", it.id, 1f, isMacro = true)) }
+        lenses.filter { it.isTele }
+            .forEach { add(LensOption(it.label, it.id, 1f)) }
+        if (main == null) {
+            add(LensOption("1×", null, 1f))
+            listOf(2f, 3f, 5f).forEach { candidate ->
+                if (candidate <= zoomMax + 0.01f) {
+                    add(LensOption("${candidate.toInt()}×", null, candidate))
+                }
+            }
+        }
+    }
+    GlassCapsule {
+        options.forEach { option ->
+            val active = if (option.lensId != null) {
+                activeLensId == option.lensId
+            } else {
+                (activeLensId == null || activeLensId == main?.id) &&
+                    kotlin.math.abs(zoom - option.zoom) < 0.1f
+            }
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(if (active) Color(0xE6FFFFFF) else Color.Transparent)
+                    .clickable(enabled = enabled) {
+                        onSelect(option.lensId, option.zoom)
+                    }
+                    .padding(horizontal = if (option.isMacro) 13.dp else 11.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = option.label,
+                    color = if (active) Color.Black else Color.White,
+                    fontSize = if (option.isMacro) 11.sp else 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
         }
     }
 }

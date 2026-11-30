@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Cameraswitch
+import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.FlashAuto
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
@@ -41,6 +42,8 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -66,6 +69,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -107,11 +112,13 @@ fun CameraScreen() {
                 has64Mp = false,
                 hasFlash = true,
                 hasFront = true,
-                video = emptyMap()
+                video = emptyMap(),
+                backLenses = emptyList()
             )
         }
     }
     var settings by remember { mutableStateOf(store.load()) }
+    val aspect = settings.frameAspect
     var lastShot by remember { mutableStateOf(store.lastUri) }
     var thumbnail by remember { mutableStateOf<Bitmap?>(null) }
     var viewerOpen by remember { mutableStateOf(false) }
@@ -119,8 +126,11 @@ fun CameraScreen() {
 
     var mode by remember { mutableStateOf(CaptureMode.PHOTO) }
     var front by remember { mutableStateOf(false) }
-    var aspect by remember { mutableStateOf(FrameAspect.R4_3) }
     var flash by remember { mutableStateOf(FlashMode.OFF) }
+    // null = the phone's default back camera (the main lens).
+    var lensId by remember { mutableStateOf<String?>(null) }
+    var pendingZoom by remember { mutableStateOf<Float?>(null) }
+    var aspectMenu by remember { mutableStateOf(false) }
 
     var previewReady by remember { mutableStateOf(false) }
     var cameraReady by remember { mutableStateOf(false) }
@@ -169,6 +179,14 @@ fun CameraScreen() {
         store.save(next)
     }
 
+    LaunchedEffect(capabilities) {
+        Log.d(
+            "CameraR",
+            "lenses=" + capabilities.backLenses.joinToString { "${it.label}:${it.id}" }
+                .ifBlank { "none detected" }
+        )
+    }
+
     LaunchedEffect(Unit) {
         lastShot?.let { uri ->
             thumbnail = withContext(Dispatchers.IO) { MediaSaver.loadThumbnail(context, uri) }
@@ -197,27 +215,31 @@ fun CameraScreen() {
     }
 
     LaunchedEffect(
-        previewReady, mode, front, aspect, settings.videoFps, settings.videoQuality,
-        settings.stabilization, rebindTick
+        previewReady, mode, front, lensId, settings.aspect, settings.videoFps,
+        settings.videoQuality, settings.stabilization, rebindTick
     ) {
         if (!previewReady || recording) return@LaunchedEffect
         cameraReady = false
         val quality = if (settings.videoQuality == "UHD") Quality.UHD else Quality.FHD
+        val effectiveAspect = if (mode == CaptureMode.VIDEO) FrameAspect.R16_9 else aspect
+        val requestedLens = if (front) null else lensId
         val result = controller.bind(
             mode = mode,
             front = front,
-            aspect = aspect,
+            aspect = effectiveAspect,
             quality = quality,
             fps = settings.videoFps,
             stabilize = settings.stabilization,
-            flash = flash
+            flash = flash,
+            lensId = requestedLens
         )
         if (result != null) {
             zoomMin = result.zoomMin
             zoomMax = result.zoomMax
             exposureMin = result.exposureMin
             exposureMax = result.exposureMax
-            zoom = 1f.coerceIn(zoomMin, zoomMax)
+            zoom = (pendingZoom ?: 1f).coerceIn(zoomMin, zoomMax)
+            pendingZoom = null
             controller.setZoom(zoom)
             controller.setFlash(flash)
             cameraReady = true
@@ -227,8 +249,16 @@ fun CameraScreen() {
             Log.d(
                 "CameraR",
                 "bound mode=$mode fps=${settings.videoFps} " +
-                    "fellBack=${result.videoFellBackTo30} ready for capture"
+                    "fellBack=${result.videoFellBackTo30} lens=${requestedLens ?: "default"} " +
+                    "ready for capture"
             )
+        } else if (requestedLens != null) {
+            // The HAL refused that physical camera. Fall back instead of leaving
+            // a black preview; the user keeps the main lens and gets a notice.
+            lensId = null
+            pendingZoom = null
+            toast = "That lens is unavailable — using 1×"
+            rebindTick++
         } else {
             Log.e("CameraR", "bind returned null for mode=$mode")
         }
@@ -365,37 +395,96 @@ fun CameraScreen() {
                             val frames = controller.takeBurst(3) { captured ->
                                 busyLabel = "Capturing $captured/3"
                             }
-                            busyLabel = "Merging frames"
+                            busyLabel = "Merging 3 frames"
                             val out = File(context.cacheDir, "night_$stamp.jpg")
                             val result = withContext(Dispatchers.Default) {
-                                PhotoProcessor.stackNight(frames, out, enhanceStrength()) { progress ->
-                                    busyProgress = progress
-                                }
+                                PhotoProcessor.stackNight(
+                                    frames, out, enhanceStrength(),
+                                    cropRatio = aspect.cropRatio
+                                ) { progress -> busyProgress = progress }
                             }
                             if (result.ok) {
                                 frames.forEach { it.delete() }
                                 savePhoto(out, "IMG_$stamp.jpg", result)
                             } else if (frames.isNotEmpty()) {
-                                // Never drop the shot: keep the sharpest available frame.
-                                toast = "Saved single frame (merge failed)"
-                                savePhoto(frames.first(), "IMG_$stamp.jpg", PhotoProcessor.Result(true, 0, 0))
-                                frames.drop(1).forEach { it.delete() }
+                                // Never drop the shot: fall back to its first frame.
+                                val single = File(context.cacheDir, "night_single_$stamp.jpg")
+                                val saved = withContext(Dispatchers.Default) {
+                                    PhotoProcessor.enhance(
+                                        frames.first(), single, enhanceStrength(),
+                                        cropRatio = aspect.cropRatio
+                                    )
+                                }
+                                if (saved.ok) {
+                                    frames.forEach { it.delete() }
+                                    toast = "Saved single frame (merge failed)"
+                                    savePhoto(single, "IMG_$stamp.jpg", saved)
+                                } else {
+                                    toast = "Saved single frame (processing skipped)"
+                                    savePhoto(
+                                        frames.first(), "IMG_$stamp.jpg",
+                                        PhotoProcessor.Result(true, 0, 0)
+                                    )
+                                    frames.drop(1).forEach { it.delete() }
+                                }
                             } else {
                                 toast = "Night capture failed"
                             }
                         }
 
-                        CaptureMode.PRO, CaptureMode.PHOTO -> {
-                            busyLabel = if (mode == CaptureMode.PRO) "64MP capture" else "Capturing"
+                        CaptureMode.PHOTO -> {
+                            busyLabel = "Frame 1/3"
+                            val frames = controller.takeBurst(3) { captured ->
+                                busyLabel = "Frame $captured/3"
+                            }
+                            busyLabel = "Reducing noise"
+                            val out = File(context.cacheDir, "shot_$stamp.jpg")
+                            val result = withContext(Dispatchers.Default) {
+                                PhotoProcessor.stackPhoto(
+                                    frames, out, enhanceStrength(),
+                                    cropRatio = aspect.cropRatio
+                                ) { progress -> busyProgress = progress }
+                            }
+                            if (result.ok) {
+                                frames.forEach { it.delete() }
+                                savePhoto(out, "IMG_$stamp.jpg", result)
+                            } else if (frames.isNotEmpty()) {
+                                val single = File(context.cacheDir, "photo_single_$stamp.jpg")
+                                val saved = withContext(Dispatchers.Default) {
+                                    PhotoProcessor.enhance(
+                                        frames.first(), single, enhanceStrength(),
+                                        cropRatio = aspect.cropRatio
+                                    )
+                                }
+                                if (saved.ok) {
+                                    frames.forEach { it.delete() }
+                                    toast = "Saved single frame (merge failed)"
+                                    savePhoto(single, "IMG_$stamp.jpg", saved)
+                                } else {
+                                    toast = "Saved single frame (processing skipped)"
+                                    savePhoto(
+                                        frames.first(), "IMG_$stamp.jpg",
+                                        PhotoProcessor.Result(true, 0, 0)
+                                    )
+                                    frames.drop(1).forEach { it.delete() }
+                                }
+                            } else {
+                                toast = "Photo capture failed"
+                            }
+                        }
+
+                        CaptureMode.PRO -> {
+                            busyLabel = "64MP capture"
                             val raw = controller.takePhoto()
-                            busyLabel = if (mode == CaptureMode.PRO) "Enhancing 64MP" else "Enhancing"
+                            busyLabel = "Enhancing 64MP"
                             val out = File(context.cacheDir, "shot_$stamp.jpg")
                             val result = withContext(Dispatchers.Default) {
                                 PhotoProcessor.enhance(
                                     raw,
                                     out,
                                     enhanceStrength(),
-                                    night = false
+                                    night = false,
+                                    cropRatio = aspect.cropRatio
                                 ) { progress -> busyProgress = progress }
                             }
                             if (result.ok) {
@@ -405,11 +494,7 @@ fun CameraScreen() {
                                 // Enhancement needs a full-resolution bitmap; on a 64MP
                                 // frame that can exceed the heap. Keep the original rather
                                 // than deleting the only copy.
-                                toast = if (mode == CaptureMode.PRO) {
-                                    "Saved 64MP (enhancement skipped, low memory)"
-                                } else {
-                                    "Saved (enhancement skipped)"
-                                }
+                                toast = "Saved 64MP (enhancement skipped, low memory)"
                                 savePhoto(raw, "IMG_$stamp.jpg", PhotoProcessor.Result(true, 0, 0))
                             }
                         }
@@ -530,6 +615,42 @@ fun CameraScreen() {
                     ) {
                         updateSettings(settings.copy(grid = !settings.grid))
                     }
+                    if (!recording && mode != CaptureMode.VIDEO) {
+                        Box(
+                            modifier = Modifier.semantics {
+                                contentDescription = "Aspect ratio"
+                            }
+                        ) {
+                            MiniPill(
+                                icon = Icons.Rounded.Crop,
+                                label = aspect.label,
+                                active = aspect != FrameAspect.R3_4
+                            ) {
+                                aspectMenu = true
+                            }
+                            DropdownMenu(
+                                expanded = aspectMenu,
+                                onDismissRequest = { aspectMenu = false },
+                                containerColor = Color(0xFF1C1C1E)
+                            ) {
+                                FrameAspect.entries.forEach { item ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = item.label,
+                                                color = Color.White,
+                                                fontSize = 13.sp
+                                            )
+                                        },
+                                        onClick = {
+                                            updateSettings(settings.copy(aspect = item.name))
+                                            aspectMenu = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.weight(1f))
@@ -544,6 +665,7 @@ fun CameraScreen() {
 
             val hint = when (mode) {
                 CaptureMode.NIGHT -> "Hold still • 3 frames merged"
+                CaptureMode.PHOTO -> "3 frames • noise reduced"
                 CaptureMode.PRO -> if (capabilities.has64Mp) {
                     "64MP full resolution"
                 } else {
@@ -644,14 +766,26 @@ fun CameraScreen() {
                     )
                 )
                 .navigationBarsPadding()
-                .padding(bottom = 16.dp),
+                .padding(bottom = 22.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             if (!recording) {
                 if (mode != CaptureMode.VIDEO) {
-                    ZoomSelector(zoom = zoom, zoomMax = zoomMax) { target ->
-                        zoom = target
-                        controller.setZoom(target)
+                    LensSelector(
+                        lenses = if (front) emptyList() else capabilities.backLenses,
+                        activeLensId = if (front) null else lensId,
+                        zoom = zoom,
+                        zoomMax = zoomMax,
+                        enabled = !isBusy
+                    ) { nextLens, targetZoom ->
+                        if (nextLens == lensId) {
+                            zoom = targetZoom.coerceIn(zoomMin, zoomMax)
+                            controller.setZoom(zoom)
+                        } else {
+                            pendingZoom = targetZoom
+                            lensId = nextLens
+                            focusPoint = null
+                        }
                     }
                     Spacer(modifier = Modifier.height(16.dp))
                 }
@@ -711,6 +845,8 @@ fun CameraScreen() {
                         onClick = {
                             if (!isBusy) {
                                 front = !front
+                                lensId = null
+                                pendingZoom = null
                                 zoom = 1f
                                 focusPoint = null
                             }

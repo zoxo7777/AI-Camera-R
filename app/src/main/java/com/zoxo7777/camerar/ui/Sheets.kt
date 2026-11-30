@@ -6,6 +6,9 @@ import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,30 +36,40 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.zoxo7777.camerar.AppSettings
+import com.zoxo7777.camerar.FrameAspect
 import com.zoxo7777.camerar.camera.Capabilities
 import com.zoxo7777.camerar.camera.DeviceCapabilities
 import com.zoxo7777.camerar.media.MediaSaver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlin.math.max
 
 private data class VideoChoice(
     val label: String,
@@ -122,7 +135,24 @@ fun SettingsSheet(
                 onSelect = { onChange(settings.copy(enhance = it)) }
             )
             Text(
-                text = "Auto white balance, tone curve, vibrance and detail enhancement. Night mode merges 3 aligned frames.",
+                text = "Three aligned frames are merged for every photo. White balance is measured from neutral pixels, then luma and chroma are denoised before the tone curve.",
+                color = Color.White.copy(alpha = 0.45f),
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+                modifier = Modifier.padding(top = 8.dp)
+            )
+
+            SectionHeader("ASPECT RATIO")
+            OptionRow(
+                options = FrameAspect.entries.map { it.label },
+                selectedIndex = FrameAspect.entries.indexOfFirst { it.name == settings.aspect }
+                    .coerceAtLeast(0),
+                onSelect = { index ->
+                    onChange(settings.copy(aspect = FrameAspect.entries[index].name))
+                }
+            )
+            Text(
+                text = "1:1 and 21:9 crop the full 4:3 capture. Video always records 16:9.",
                 color = Color.White.copy(alpha = 0.45f),
                 fontSize = 11.sp,
                 lineHeight = 15.sp,
@@ -182,6 +212,12 @@ fun SettingsSheet(
             SectionHeader("THIS PHONE")
             InfoRow("Sensor capture", "${capabilities.maxPhotoMp} MP max JPEG")
             InfoRow("64MP mode", if (capabilities.has64Mp) "Available" else "Not exposed")
+            InfoRow(
+                "Lenses",
+                capabilities.backLenses.joinToString(", ") {
+                    if (it.isMain) "Wide" else it.label
+                }.ifBlank { "Main" }
+            )
             InfoRow(
                 "Video",
                 videoChoices.filter { capabilities.video[it.key] == true }
@@ -353,6 +389,24 @@ fun ViewerDialog(
             }
         }
     }
+    var zoom by remember(uri) { mutableFloatStateOf(1f) }
+    var pan by remember(uri) { mutableStateOf(Offset.Zero) }
+    var viewport by remember(uri) { mutableStateOf(IntSize.Zero) }
+
+    LaunchedEffect(uri) {
+        zoom = 1f
+        pan = Offset.Zero
+    }
+
+    val transformState = rememberTransformableState { zoomChange, panChange, _ ->
+        val next = (zoom * zoomChange).coerceIn(1f, 6f)
+        zoom = next
+        if (next <= 1.01f) {
+            pan = Offset.Zero
+        } else if (bitmap != null) {
+            pan = clampPan(pan + panChange, maxPan(viewport, bitmap, next))
+        }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -371,7 +425,31 @@ fun ViewerDialog(
                 Image(
                     bitmap = image.asImageBitmap(),
                     contentDescription = "Captured photo",
-                    modifier = Modifier.fillMaxSize().padding(vertical = 70.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(vertical = 70.dp)
+                        .onSizeChanged { viewport = it }
+                        .pointerInput(uri) {
+                            detectTapGestures(onDoubleTap = { tap ->
+                                if (zoom > 1.05f) {
+                                    zoom = 1f
+                                    pan = Offset.Zero
+                                } else {
+                                    val target = 2.5f
+                                    val center = Offset(size.width / 2f, size.height / 2f)
+                                    val wanted = (center - tap) * (target - 1f)
+                                    zoom = target
+                                    pan = clampPan(wanted, maxPan(viewport, image, target))
+                                }
+                            })
+                        }
+                        .transformable(transformState)
+                        .graphicsLayer {
+                            scaleX = zoom
+                            scaleY = zoom
+                            translationX = pan.x
+                            translationY = pan.y
+                        },
                     contentScale = ContentScale.Fit
                 )
             } else {
@@ -435,7 +513,7 @@ fun ViewerDialog(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(bottom = 26.dp),
+                    .padding(bottom = 34.dp),
                 horizontalArrangement = Arrangement.spacedBy(28.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -478,8 +556,31 @@ private fun ActionButton(
                 modifier = Modifier.size(21.dp)
             )
         }
-        TextButton(onClick = onClick) {
-            Text(text = label, color = Color.White, fontSize = 12.sp)
-        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(text = label, color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp)
     }
 }
+
+private fun maxPan(viewport: IntSize, image: Bitmap, zoom: Float): Offset {
+    if (viewport.width <= 0 || viewport.height <= 0) return Offset.Zero
+    val imageAspect = image.width.toFloat() / image.height.coerceAtLeast(1)
+    val viewAspect = viewport.width.toFloat() / viewport.height.coerceAtLeast(1)
+    val shownWidth: Float
+    val shownHeight: Float
+    if (imageAspect > viewAspect) {
+        shownWidth = viewport.width.toFloat()
+        shownHeight = shownWidth / imageAspect
+    } else {
+        shownHeight = viewport.height.toFloat()
+        shownWidth = shownHeight * imageAspect
+    }
+    return Offset(
+        max(0f, (shownWidth * zoom - viewport.width) / 2f),
+        max(0f, (shownHeight * zoom - viewport.height) / 2f)
+    )
+}
+
+private fun clampPan(value: Offset, bounds: Offset): Offset = Offset(
+    value.x.coerceIn(-bounds.x, bounds.x),
+    value.y.coerceIn(-bounds.y, bounds.y)
+)

@@ -48,13 +48,60 @@ shot 01-photo-mode
 python3 scripts/ui_tap.py desc Shutter
 sleep 3
 shot 02-processing
-wait_for "savePhoto IMG_" 120
-if adb logcat -d -s CameraR:E | grep -q "enhance failed"; then
-    echo "ENHANCEMENT FAILED"
+wait_for "savePhoto IMG_" 240
+if adb logcat -d -s CameraR:E | grep -Eq "enhance failed|stack failed|stack OOM"; then
+    echo "PROCESSING FAILED"
     exit 1
 fi
 sleep 3
 shot 03-after-photo
+
+# Viewer: last capture opens and can be dismissed
+python3 scripts/ui_tap.py desc "Last capture"
+sleep 4
+shot 03a-viewer
+python3 scripts/ui_tap.py desc Close
+sleep 2
+
+# 1:1 and 21:9 are real crops of the saved photo
+python3 scripts/ui_tap.py desc "Aspect ratio"
+sleep 2
+shot 03b-aspect-menu
+python3 scripts/ui_tap.py text "1:1"
+sleep 6
+python3 scripts/ui_tap.py desc Shutter
+wait_count "savePhoto IMG_" 2 240
+sleep 2
+shot 03c-square
+
+python3 scripts/ui_tap.py desc "Aspect ratio"
+sleep 2
+python3 scripts/ui_tap.py text "21:9"
+sleep 6
+python3 scripts/ui_tap.py desc Shutter
+wait_count "savePhoto IMG_" 3 240
+sleep 2
+shot 03d-wide
+
+adb logcat -d -s CameraR:D > aspect_log.txt || true
+python3 - <<'PYCHECK'
+import re
+s = open('aspect_log.txt').read()
+dims = [(int(a), int(b)) for a, b in re.findall(r'savePhoto IMG_.*?\((\d+)x(\d+)\)', s)]
+print('photo dimensions:', dims)
+if len(dims) < 3:
+    raise SystemExit('missing photo dimensions')
+if dims[1][0] != dims[1][1]:
+    raise SystemExit('1:1 photo was not saved square: %s' % (dims[1],))
+ratio = dims[2][0] / max(1, dims[2][1])
+if abs(ratio - 21/9) > 0.06:
+    raise SystemExit('21:9 photo had ratio %.2f' % ratio)
+PYCHECK
+
+python3 scripts/ui_tap.py desc "Aspect ratio"
+sleep 2
+python3 scripts/ui_tap.py text "3:4"
+sleep 6
 
 # Night mode: three stacked frames
 python3 scripts/ui_tap.py text NIGHT
@@ -63,7 +110,7 @@ sleep 2
 python3 scripts/ui_tap.py desc Shutter
 sleep 3
 shot 04-night-processing
-wait_count "savePhoto IMG_" 2 180
+wait_count "savePhoto IMG_" 4 300
 sleep 2
 shot 05-after-night
 

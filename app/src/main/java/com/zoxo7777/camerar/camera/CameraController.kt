@@ -3,8 +3,14 @@ package com.zoxo7777.camerar.camera
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest
 import android.util.Log
 import android.util.Range
+import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.FocusMeteringAction
@@ -46,6 +52,7 @@ data class BindResult(
     val videoFellBackTo30: Boolean = false
 )
 
+@OptIn(ExperimentalCamera2Interop::class)
 class CameraController(
     private val context: Context,
     private val owner: LifecycleOwner
@@ -71,7 +78,8 @@ class CameraController(
         quality: Quality,
         fps: Int,
         stabilize: Boolean,
-        flash: FlashMode
+        flash: FlashMode,
+        lensId: String? = null
     ): BindResult? = withContext(Dispatchers.Main.immediate) {
         val previewSurface = previewView ?: return@withContext null
         val cameraProvider = provider ?: run {
@@ -91,7 +99,8 @@ class CameraController(
         videoCapture = null
         camera = null
 
-        val selector = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+        val selector = cameraSelector(front, lensId)
+        val tuning = captureTuning(front, lensId)
         val preview = Preview.Builder()
             .setResolutionSelector(resolutionSelector(aspect))
             .build()
@@ -175,6 +184,7 @@ class CameraController(
                         } else {
                             builder.setResolutionSelector(resolutionSelector(aspect))
                         }
+                        applyCaptureTuning(builder, tuning)
                         return builder.build()
                     }
 
@@ -214,13 +224,123 @@ class CameraController(
     }
 
     private fun resolutionSelector(aspect: FrameAspect): ResolutionSelector {
+        // 1:1 and 21:9 are cropped from a 4:3 buffer after capture. 3:4 is the
+        // portrait orientation of the same 4:3 sensor stream.
         val strategy = when (aspect) {
-            FrameAspect.R4_3 -> AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
             FrameAspect.R16_9 -> AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
+            else -> AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
         }
         return ResolutionSelector.Builder()
             .setAspectRatioStrategy(strategy)
             .build()
+    }
+
+    private fun cameraSelector(front: Boolean, lensId: String?): CameraSelector {
+        if (front) return CameraSelector.DEFAULT_FRONT_CAMERA
+        if (lensId == null) return CameraSelector.DEFAULT_BACK_CAMERA
+        return CameraSelector.Builder()
+            .addCameraFilter { cameraInfos ->
+                cameraInfos.filter { info ->
+                    runCatching {
+                        Camera2CameraInfo.from(info).cameraId == lensId
+                    }.getOrDefault(false)
+                }
+            }
+            .build()
+    }
+
+    /**
+     * Asks the HAL for its best still-image processing rather than the fast path.
+     * This is the native equivalent of a GCam tuning file: high-quality noise
+     * reduction and chromatic-aberration correction, with edge processing left
+     * fast because Camera R adds its own luminance sharpening afterwards.
+     */
+    private fun applyCaptureTuning(
+        builder: ImageCapture.Builder,
+        tuning: CaptureTuning
+    ) {
+        try {
+            val extender = Camera2Interop.Extender(builder)
+            tuning.noiseReduction?.let {
+                extender.setCaptureRequestOption(CaptureRequest.NOISE_REDUCTION_MODE, it)
+            }
+            tuning.aberration?.let {
+                extender.setCaptureRequestOption(
+                    CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE,
+                    it
+                )
+            }
+            tuning.edge?.let {
+                extender.setCaptureRequestOption(CaptureRequest.EDGE_MODE, it)
+            }
+        } catch (e: Exception) {
+            Log.w("CameraR", "capture tuning unavailable", e)
+        }
+    }
+
+    private data class CaptureTuning(
+        val noiseReduction: Int?,
+        val aberration: Int?,
+        val edge: Int?
+    )
+
+    private fun captureTuning(front: Boolean, lensId: String?): CaptureTuning {
+        val manager = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
+            ?: return CaptureTuning(null, null, null)
+        val wantedFacing = if (front) {
+            CameraCharacteristics.LENS_FACING_FRONT
+        } else {
+            CameraCharacteristics.LENS_FACING_BACK
+        }
+        val selected = runCatching {
+            if (lensId != null) {
+                manager.getCameraCharacteristics(lensId)
+            } else {
+                manager.cameraIdList.firstNotNullOfOrNull { id ->
+                    runCatching {
+                        manager.getCameraCharacteristics(id)
+                            .takeIf { it.get(CameraCharacteristics.LENS_FACING) == wantedFacing }
+                    }.getOrNull()
+                }
+            }
+        }.getOrNull() ?: return CaptureTuning(null, null, null)
+
+        val noiseModes = selected
+            .get(CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES)
+        val noise = when {
+            noiseModes?.contains(CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY) == true ->
+                CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY
+            noiseModes?.contains(CaptureRequest.NOISE_REDUCTION_MODE_FAST) == true ->
+                CaptureRequest.NOISE_REDUCTION_MODE_FAST
+            else -> null
+        }
+
+        val aberrationModes = selected
+            .get(CameraCharacteristics.COLOR_CORRECTION_AVAILABLE_ABERRATION_MODES)
+        val aberration = when {
+            aberrationModes?.contains(
+                CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE_HIGH_QUALITY
+            ) == true -> CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE_HIGH_QUALITY
+            aberrationModes?.contains(
+                CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE_FAST
+            ) == true -> CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE_FAST
+            else -> null
+        }
+
+        val edgeModes = selected.get(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES)
+        val edge = when {
+            edgeModes?.contains(CaptureRequest.EDGE_MODE_FAST) == true ->
+                CaptureRequest.EDGE_MODE_FAST
+            edgeModes?.contains(CaptureRequest.EDGE_MODE_OFF) == true ->
+                CaptureRequest.EDGE_MODE_OFF
+            else -> null
+        }
+
+        Log.d(
+            "CameraR",
+            "capture tuning nr=$noise aberration=$aberration edge=$edge lens=${lensId ?: "default"}"
+        )
+        return CaptureTuning(noise, aberration, edge)
     }
 
     suspend fun takePhoto(): File {
