@@ -6,7 +6,7 @@ import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.MediaCodecList
-import android.media.MediaRecorder
+import android.media.MediaFormat
 import android.util.Size
 
 data class DeviceCapabilities(
@@ -24,6 +24,8 @@ object Capabilities {
     const val KEY_FHD_60 = "FHD60"
     const val KEY_UHD_30 = "UHD30"
     const val KEY_UHD_60 = "UHD60"
+
+    private const val MIME = MediaFormat.MIMETYPE_VIDEO_AVC
 
     fun load(context: Context): DeviceCapabilities {
         val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
@@ -75,8 +77,8 @@ object Capabilities {
         val infos = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
         for (info in infos) {
             if (!info.isEncoder) continue
-            if (info.supportedTypes.none { it.equals(MediaRecorder.VideoEncoder.H264, ignoreCase = true) }) continue
-            val caps = runCatching { info.getCapabilitiesForType(MediaRecorder.VideoEncoder.H264) }.getOrNull() ?: continue
+            if (info.supportedTypes.none { it.equals(MIME, ignoreCase = true) }) continue
+            val caps = runCatching { info.getCapabilitiesForType(MIME) }.getOrNull() ?: continue
             val video = caps.videoCapabilities ?: continue
             val sizeOk = runCatching { video.isSizeSupported(width, height) }.getOrDefault(false)
             if (sizeOk && video.supportedFrameRates.upper >= fps) return true

@@ -24,7 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Sunny
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -353,7 +353,7 @@ fun ExposureSlider(
                 .background(CameraYellow)
         )
         Icon(
-            imageVector = Icons.Rounded.Sunny,
+            imageVector = Icons.Rounded.WbSunny,
             contentDescription = "Exposure",
             tint = Color.White,
             modifier = Modifier

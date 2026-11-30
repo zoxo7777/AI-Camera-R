@@ -14,7 +14,6 @@ import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.camera.video.ExperimentalVideo
 import androidx.camera.video.FallbackStrategy
 import androidx.camera.video.FileOutputOptions
 import androidx.camera.video.Quality
@@ -45,7 +44,6 @@ data class BindResult(
     val exposureMax: Int
 )
 
-@OptIn(ExperimentalVideo::class)
 class CameraController(
     private val context: Context,
     private val owner: LifecycleOwner
@@ -231,8 +229,6 @@ class CameraController(
         ).setAutoCancelDuration(6, TimeUnit.SECONDS).build()
         camera.cameraControl.startFocusAndMetering(action)
     }
-
-    fun hasFlash(): Boolean = camera?.cameraInfo?.hasFlash() == true
 
     fun setTorch(on: Boolean) {
         camera?.cameraControl?.enableTorch(on)
