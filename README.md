@@ -1,0 +1,90 @@
+# Camera R
+
+A native Android camera built for the **Redmi Note 10S** (and any Android 8+ phone), with an iOS-style interface and real, on-device computational photography.
+
+**Download the APK:** [github.com/zoxo7777/AI-Camera-R/releases/latest](https://github.com/zoxo7777/AI-Camera-R/releases/latest) → `CameraR.apk`
+
+> GitHub Actions builds every push to `main` and replaces the APK in the `latest` release.
+
+---
+
+## What it does
+
+### Photos
+- **64MP mode** — asks the camera for the largest JPEG stream the sensor exposes, which on the Note 10S is the full 64MP HM2 output (9248 × 6936), not a 12MP upscale.
+- **AI Enhance** — a real pixel pipeline, 100% offline:
+  - auto white balance (damped gray-world, so sunsets stay warm)
+  - filmic tone curve with a soft highlight shoulder
+  - vibrance weighted toward muted colors
+  - luminance unsharp mask for detail without color fringing
+- **Night mode** — captures **3 frames**, estimates handheld movement with a coarse-to-fine luma search, aligns and averages them to cut noise, then applies a low-contrast, shadow-lifted tone map.
+- 4:3 / 16:9, tap to focus, drag exposure, pinch zoom, timer, grid, selfie mirror preview, flash off/auto/on.
+
+### Video
+- **1080p 30 · 1080p 60 · 4K 30 · 4K 60** selectable chips.
+- Options are checked against both the camera stream and the H.264 encoder. Unsupported choices are shown disabled — the app never records silent 30fps and calls it 60.
+- Pause / resume, torch while recording, stabilization toggle, optional audio.
+- Saves to `DCIM/CameraR`, playable everywhere.
+
+### Interface
+- Full-bleed preview, glass controls, yellow accents, iOS-style mode carousel (`NIGHT · VIDEO · PHOTO · 64MP`).
+- Top: flash, timer, grid, settings. Bottom: zoom pills, shutter, last-shot thumbnail, flip.
+- Settings sheet exposes every option and reports what this specific phone can actually do.
+
+---
+
+## Honest hardware notes
+
+| Claim | Reality |
+|---|---|
+| 64MP stills | Yes, via the sensor's full-resolution JPEG stream. Processing happens at full resolution, with an automatic 16MP fallback if the phone runs out of heap. |
+| 4K 60 | The Note 10S (Helio G95) does **not** support 4K 60 recording. The chip is disabled and labelled "Not supported". 1080p 60 works if the encoder allows it. |
+| "AI" | Local computational photography — no cloud, no account, no network permission. |
+| Night mode | Real 3-frame merge, not a brightness filter. Hold still for about a second. |
+
+The app reads the device's own camera and codec capabilities at launch, so the same APK adapts on other phones.
+
+---
+
+## Install
+
+1. Open the [latest release](https://github.com/zoxo7777/AI-Camera-R/releases/latest).
+2. Download `CameraR.apk`.
+3. Open it and allow install from unknown sources when Android asks.
+4. Grant Camera and Microphone (microphone is only used when recording with sound).
+
+Requires Android 8.0 (API 26) or newer. Tested target: Redmi Note 10S, MIUI 14 / Android 13.
+
+## Build
+
+The repo ships without a Gradle wrapper; CI downloads Gradle 8.9.
+
+```bash
+# with Android SDK 35 and JDK 17 installed
+gradle :app:assembleRelease
+```
+
+APK: `app/build/outputs/apk/release/app-release.apk`
+
+Every push to `main` builds and publishes automatically via `.github/workflows/build.yml`.
+
+## Project layout
+
+```
+app/src/main/java/com/zoxo7777/camerar/
+  camera/CameraController.kt   CameraX bindings, capture, video, focus, zoom
+  camera/Capabilities.kt       sensor + encoder capability probing
+  photo/PhotoProcessor.kt      white balance, tone curve, night stacking
+  media/MediaSaver.kt          MediaStore (DCIM/CameraR), thumbnails
+  ui/CameraScreen.kt           camera UI and capture flow
+  ui/Components.kt             glass controls, shutter, overlays
+  ui/Sheets.kt                 settings and full-screen viewer
+```
+
+## Privacy
+
+No analytics. No network code. No cloud. Photos and videos are written only to your gallery.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
