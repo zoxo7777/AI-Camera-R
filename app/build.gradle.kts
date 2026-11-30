@@ -8,6 +8,19 @@ android {
     namespace = "com.zoxo7777.camerar"
     compileSdk = 35
 
+    val releaseKeystore = System.getenv("RELEASE_KEYSTORE_PATH")
+
+    signingConfigs {
+        if (releaseKeystore != null && file(releaseKeystore).exists()) {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = System.getenv("RELEASE_STORE_PASSWORD")
+                keyAlias = System.getenv("RELEASE_KEY_ALIAS")
+                keyPassword = System.getenv("RELEASE_KEY_PASSWORD")
+            }
+        }
+    }
+
     defaultConfig {
         applicationId = "com.zoxo7777.camerar"
         minSdk = 26
@@ -25,8 +38,12 @@ android {
         release {
             isMinifyEnabled = false
             isShrinkResources = false
-            // Signed with the standard debug key so sideloaded builds install and update cleanly.
-            signingConfig = signingConfigs.getByName("debug")
+            // Stable release key from CI secrets; debug key for local builds.
+            signingConfig = if (releaseKeystore != null && file(releaseKeystore).exists()) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 
