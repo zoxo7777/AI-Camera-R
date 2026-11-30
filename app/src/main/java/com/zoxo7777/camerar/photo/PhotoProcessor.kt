@@ -13,13 +13,16 @@ import kotlin.math.min
  * On-device computational photography.
  *
  * Pipeline: auto white balance -> filmic tone curve -> vibrance -> luminance unsharp mask.
- * Night mode adds a motion-aligned multi-frame average before the same tone mapping.
+ * Night mode adds a motion-aligned multi-frame median merge before the same tone mapping.
  * Nothing leaves the phone.
  */
 object PhotoProcessor {
 
     private const val FULL_MAX_PIXELS = 80_000_000L
     private const val NIGHT_MAX_PIXELS = 14_000_000L
+
+    /** Mean luma difference above which a frame is too far from the base to blend. */
+    private const val MAX_ALIGN_SCORE = 18
 
     data class Result(val ok: Boolean, val width: Int, val height: Int)
 
@@ -82,35 +85,59 @@ object PhotoProcessor {
             val height = base.height
 
             val shifts = ArrayList<Pair<Int, Int>>(bitmaps.size)
-            for (index in bitmaps.indices) {
-                shifts += if (index == 0) 0 to 0 else estimateShift(base, bitmaps[index])
+            val used = ArrayList<Int>(bitmaps.size)
+            used += 0
+            shifts += 0 to 0
+            for (index in 1 until bitmaps.size) {
+                val shift = estimateShift(base, bitmaps[index])
+                if (shift.score <= MAX_ALIGN_SCORE) {
+                    shifts += shift.x to shift.y
+                    used += index
+                } else {
+                    // The phone moved too far between frames; blending this one would
+                    // only smear the scene. Drop it instead of faking alignment.
+                    shifts += 0 to 0
+                    Log.d("CameraR", "night frame $index rejected (score ${shift.score})")
+                }
                 onProgress(0.04f * (index + 1) / bitmaps.size)
             }
 
             val rows = Array(bitmaps.size) { IntArray(width) }
             val outRow = IntArray(width)
-            val frameCount = bitmaps.size
+            val frameCount = used.size
 
             for (y in 0 until height) {
-                for (index in bitmaps.indices) {
+                for (index in used) {
                     val sampleY = (y + shifts[index].second).coerceIn(0, height - 1)
                     bitmaps[index].getPixels(rows[index], 0, width, 0, sampleY, width, 1)
                 }
                 for (x in 0 until width) {
-                    var red = 0
-                    var green = 0
-                    var blue = 0
-                    for (index in 0 until frameCount) {
-                        val sampleX = (x + shifts[index].first).coerceIn(0, width - 1)
-                        val color = rows[index][sampleX]
-                        red += (color ushr 16) and 0xFF
-                        green += (color ushr 8) and 0xFF
-                        blue += color and 0xFF
+                    if (frameCount == 3) {
+                        // Median of three rejects objects that only one frame saw, so a
+                        // passing car or a hand does not become a ghost.
+                        val i0 = used[0]
+                        val i1 = used[1]
+                        val i2 = used[2]
+                        val c0 = rows[i0][(x + shifts[i0].first).coerceIn(0, width - 1)]
+                        val c1 = rows[i1][(x + shifts[i1].first).coerceIn(0, width - 1)]
+                        val c2 = rows[i2][(x + shifts[i2].first).coerceIn(0, width - 1)]
+                        outRow[x] = (0xFF shl 24) or
+                            (median3((c0 ushr 16) and 0xFF, (c1 ushr 16) and 0xFF, (c2 ushr 16) and 0xFF) shl 16) or
+                            (median3((c0 ushr 8) and 0xFF, (c1 ushr 8) and 0xFF, (c2 ushr 8) and 0xFF) shl 8) or
+                            median3(c0 and 0xFF, c1 and 0xFF, c2 and 0xFF)
+                    } else if (frameCount == 2) {
+                        val i0 = used[0]
+                        val i1 = used[1]
+                        val c0 = rows[i0][(x + shifts[i0].first).coerceIn(0, width - 1)]
+                        val c1 = rows[i1][(x + shifts[i1].first).coerceIn(0, width - 1)]
+                        outRow[x] = (0xFF shl 24) or
+                            (((((c0 ushr 16) and 0xFF) + ((c1 ushr 16) and 0xFF)) / 2) shl 16) or
+                            (((((c0 ushr 8) and 0xFF) + ((c1 ushr 8) and 0xFF)) / 2) shl 8) or
+                            (((c0 and 0xFF) + (c1 and 0xFF)) / 2)
+                    } else {
+                        val i0 = used[0]
+                        outRow[x] = rows[i0][(x + shifts[i0].first).coerceIn(0, width - 1)]
                     }
-                    outRow[x] = (0xFF shl 24) or
-                        ((red / frameCount) shl 16) or
-                        ((green / frameCount) shl 8) or
-                        (blue / frameCount)
                 }
                 base.setPixels(outRow, 0, width, 0, y, width, 1)
                 if (y % 64 == 0) onProgress(0.2f + 0.55f * y / height)
@@ -266,7 +293,8 @@ object PhotoProcessor {
     private data class Stats(
         val avgR: Float,
         val avgG: Float,
-        val avgB: Float
+        val avgB: Float,
+        val neutral: Boolean
     )
 
     private fun gatherStats(bitmap: Bitmap): Stats {
@@ -275,30 +303,58 @@ object PhotoProcessor {
         val stepX = max(1, width / 300)
         val stepY = max(1, height / 300)
         val row = IntArray(width)
-        var sumR = 0.0
-        var sumG = 0.0
-        var sumB = 0.0
-        var count = 0L
+        var allR = 0.0
+        var allG = 0.0
+        var allB = 0.0
+        var allCount = 0L
+        var neuR = 0.0
+        var neuG = 0.0
+        var neuB = 0.0
+        var neuCount = 0L
         var y = 0
         while (y < height) {
             bitmap.getPixels(row, 0, width, 0, y, width, 1)
             var x = 0
             while (x < width) {
                 val color = row[x]
-                sumR += (color ushr 16) and 0xFF
-                sumG += (color ushr 8) and 0xFF
-                sumB += color and 0xFF
-                count++
+                val r = (color ushr 16) and 0xFF
+                val g = (color ushr 8) and 0xFF
+                val b = color and 0xFF
+                allR += r
+                allG += g
+                allB += b
+                allCount++
+                val maxChannel = max(r, max(g, b))
+                val minChannel = min(r, min(g, b))
+                // Near-grey pixels reveal the illuminant; saturated ones just describe
+                // the subject and would tint whites if used for grey-world.
+                if (maxChannel - minChannel <= 34 && maxChannel in 20..246) {
+                    neuR += r
+                    neuG += g
+                    neuB += b
+                    neuCount++
+                }
                 x += stepX
             }
             y += stepY
         }
-        if (count == 0L) return Stats(128f, 128f, 128f)
-        return Stats(
-            (sumR / count).toFloat().coerceAtLeast(1f),
-            (sumG / count).toFloat().coerceAtLeast(1f),
-            (sumB / count).toFloat().coerceAtLeast(1f)
-        )
+        if (allCount == 0L) return Stats(128f, 128f, 128f, false)
+        val enoughNeutral = neuCount >= 60 && neuCount >= allCount / 100
+        return if (enoughNeutral) {
+            Stats(
+                (neuR / neuCount).toFloat().coerceAtLeast(1f),
+                (neuG / neuCount).toFloat().coerceAtLeast(1f),
+                (neuB / neuCount).toFloat().coerceAtLeast(1f),
+                true
+            )
+        } else {
+            Stats(
+                (allR / allCount).toFloat().coerceAtLeast(1f),
+                (allG / allCount).toFloat().coerceAtLeast(1f),
+                (allB / allCount).toFloat().coerceAtLeast(1f),
+                false
+            )
+        }
     }
 
     private fun whiteBalanceGains(stats: Stats, damping: Float, strength: Float): FloatArray {
@@ -308,10 +364,12 @@ object PhotoProcessor {
             target / stats.avgG,
             target / stats.avgB
         )
-        val mix = damping * strength.coerceIn(0f, 1f)
+        // Neutral samples are trustworthy; a colourful scene averaged whole is not.
+        val confidence = if (stats.neutral) 1f else 0.45f
+        val mix = damping * confidence * strength.coerceIn(0f, 1f)
         for (i in gains.indices) {
             val damped = 1f + (gains[i] - 1f) * mix
-            gains[i] = damped.coerceIn(0.82f, 1.22f)
+            gains[i] = damped.coerceIn(0.85f, 1.18f)
         }
         return gains
     }
@@ -330,9 +388,14 @@ object PhotoProcessor {
         return y.coerceIn(0f, 1f)
     }
 
-    private fun estimateShift(a: Bitmap, b: Bitmap): Pair<Int, Int> {
-        val coarse = searchShift(a, b, scale = 8, radius = 10, centerX = 0, centerY = 0)
-        val fine = searchShift(a, b, scale = 4, radius = 4, centerX = coarse.first / 4, centerY = coarse.second / 4)
+    private data class Shift(val x: Int, val y: Int, val score: Int)
+
+    private fun estimateShift(a: Bitmap, b: Bitmap): Shift {
+        val coarse = searchShift(a, b, scale = 8, radius = 12, centerX = 0, centerY = 0, stride = 4)
+        val fine = searchShift(
+            a, b, scale = 4, radius = 4,
+            centerX = coarse.x / 4, centerY = coarse.y / 4, stride = 2
+        )
         return fine
     }
 
@@ -342,8 +405,9 @@ object PhotoProcessor {
         scale: Int,
         radius: Int,
         centerX: Int,
-        centerY: Int
-    ): Pair<Int, Int> {
+        centerY: Int,
+        stride: Int
+    ): Shift {
         val gridWidth = max(1, a.width / scale)
         val gridHeight = max(1, a.height / scale)
         val gridA = lumaGrid(a, gridWidth, gridHeight)
@@ -353,7 +417,7 @@ object PhotoProcessor {
         val y0 = gridHeight / 5
         val y1 = gridHeight * 4 / 5
 
-        var bestScore = Long.MAX_VALUE
+        var bestScore = Int.MAX_VALUE
         var bestX = 0
         var bestY = 0
         for (dy in -radius..radius) {
@@ -372,12 +436,12 @@ object PhotoProcessor {
                             sad += abs(gridA[y * gridWidth + x] - gridB[sampleY * gridWidth + sampleX])
                             samples++
                         }
-                        x += 2
+                        x += stride
                     }
-                    y += 2
+                    y += stride
                 }
                 if (samples > 0) {
-                    val score = sad / samples
+                    val score = (sad / samples).toInt()
                     if (score < bestScore) {
                         bestScore = score
                         bestX = shiftX
@@ -386,7 +450,17 @@ object PhotoProcessor {
                 }
             }
         }
-        return (bestX * scale) to (bestY * scale)
+        return Shift(bestX * scale, bestY * scale, if (bestScore == Int.MAX_VALUE) 255 else bestScore)
+    }
+
+    private fun median3(a: Int, b: Int, c: Int): Int {
+        val low = min(a, b)
+        val high = max(a, b)
+        return when {
+            c < low -> low
+            c > high -> high
+            else -> c
+        }
     }
 
     private fun lumaGrid(bitmap: Bitmap, gridWidth: Int, gridHeight: Int): IntArray {

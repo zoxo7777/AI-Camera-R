@@ -13,11 +13,11 @@ A native Android camera built for the **Redmi Note 10S** (and any Android 8+ pho
 ### Photos
 - **64MP mode** — asks the camera for the largest JPEG stream the sensor exposes, which on the Note 10S is the full 64MP HM2 output (9248 × 6936), not a 12MP upscale.
 - **AI Enhance** — a real pixel pipeline, 100% offline:
-  - auto white balance (damped gray-world, so sunsets stay warm)
+  - auto white balance measured from near-grey pixels, so skin and whites stay neutral and a colourful scene cannot tint them
   - filmic tone curve with a soft highlight shoulder
   - vibrance weighted toward muted colors
   - luminance unsharp mask for detail without color fringing
-- **Night mode** — captures **3 frames**, estimates handheld movement with a coarse-to-fine luma search, aligns and averages them to cut noise, then applies a low-contrast, shadow-lifted tone map.
+- **Night mode** — captures **3 frames**, estimates handheld movement with a coarse-to-fine luma search, then merges them with a per-pixel **median** so noise drops and moving objects do not ghost. Frames that moved too far to align are dropped instead of blended, then a low-contrast, shadow-lifted tone map is applied.
 - 4:3 / 16:9, tap to focus, drag exposure, pinch zoom, timer, grid, selfie mirror preview, flash off/auto/on.
 
 ### Video

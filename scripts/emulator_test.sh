@@ -48,6 +48,10 @@ python3 scripts/ui_tap.py desc Shutter
 sleep 3
 shot 02-processing
 wait_for "savePhoto IMG_" 120
+if adb logcat -d -s CameraR:E | grep -q "enhance failed"; then
+    echo "ENHANCEMENT FAILED"
+    exit 1
+fi
 sleep 3
 shot 03-after-photo
 
@@ -83,6 +87,6 @@ adb shell content query --uri content://media/external/video/media \
 adb pull /sdcard/DCIM/CameraR ./captured || true
 
 echo "=== app log ==="
-adb logcat -d -s CameraR:D CameraR:E CameraX:W Camera2:E AndroidRuntime:E > logcat.txt || true
+adb logcat -d -t 5000 -s CameraR:D CameraR:E CameraX:W Camera2:E AndroidRuntime:E > logcat.txt || true
 cat logcat.txt
 adb shell pidof "$PKG" || true
