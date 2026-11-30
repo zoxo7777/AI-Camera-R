@@ -148,6 +148,8 @@ object PhotoProcessor {
         val options = BitmapFactory.Options().apply {
             inSampleSize = sample
             inPreferredConfig = Bitmap.Config.ARGB_8888
+            // The pipeline writes processed rows back into this bitmap.
+            inMutable = true
         }
         return BitmapFactory.decodeFile(file.absolutePath, options)
             ?: throw IllegalStateException("Could not decode image")
