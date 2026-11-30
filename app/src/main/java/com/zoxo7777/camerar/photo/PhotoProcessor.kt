@@ -2,6 +2,7 @@ package com.zoxo7777.camerar.photo
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.util.Log
 import androidx.exifinterface.media.ExifInterface
 import java.io.File
 import kotlin.math.abs
@@ -51,9 +52,11 @@ object PhotoProcessor {
             return Result(true, bmp.width, bmp.height)
         } catch (e: OutOfMemoryError) {
             dest.delete()
+            Log.e("CameraR", "enhance OOM at ${source.name}", e)
             return Result(false, 0, 0)
         } catch (e: Exception) {
             dest.delete()
+            Log.e("CameraR", "enhance failed at ${source.name}", e)
             return Result(false, 0, 0)
         } finally {
             bitmap?.recycle()

@@ -3,6 +3,7 @@ package com.zoxo7777.camerar.ui
 import android.graphics.Bitmap
 import android.media.MediaActionSound
 import android.net.Uri
+import android.util.Log
 import androidx.camera.video.Quality
 import androidx.camera.video.VideoRecordEvent
 import androidx.camera.view.PreviewView
@@ -216,6 +217,9 @@ fun CameraScreen() {
             controller.setZoom(zoom)
             controller.setFlash(flash)
             cameraReady = true
+            Log.d("CameraR", "bound mode=$mode ready for capture")
+        } else {
+            Log.e("CameraR", "bind returned null for mode=$mode")
         }
     }
 
@@ -244,6 +248,7 @@ fun CameraScreen() {
 
     val savePhoto: suspend (File, String, PhotoProcessor.Result) -> Unit = { file, name, result ->
         val uri = withContext(Dispatchers.IO) { MediaSaver.saveImage(context, file, name) }
+        Log.d("CameraR", "savePhoto $name -> $uri (${result.width}x${result.height})")
         if (uri != null) {
             lastShot = uri
             store.lastUri = uri
@@ -259,6 +264,10 @@ fun CameraScreen() {
     }
 
     val onShutter: () -> Unit = {
+        Log.d(
+            "CameraR",
+            "shutter mode=$mode ready=$cameraReady busy=$isBusy countdown=$countdown recording=$recording"
+        )
         if (mode == CaptureMode.VIDEO) {
             if (!recording) {
                 if (!cameraReady) {
@@ -294,6 +303,7 @@ fun CameraScreen() {
                                                 MediaSaver.loadThumbnail(context, uri)
                                             }
                                             toast = "Video saved"
+                                            Log.d("CameraR", "savePhoto VID_$stamp.mp4 -> $uri")
                                         } else {
                                             toast = "Could not save video"
                                         }
@@ -385,6 +395,7 @@ fun CameraScreen() {
                         CaptureMode.VIDEO -> Unit
                     }
                 } catch (e: Exception) {
+                    Log.e("CameraR", "capture failed in $mode", e)
                     toast = e.message ?: "Capture failed"
                 } finally {
                     isBusy = false
