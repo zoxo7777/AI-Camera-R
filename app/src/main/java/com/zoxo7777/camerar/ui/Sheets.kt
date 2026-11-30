@@ -228,7 +228,7 @@ fun SettingsSheet(
 
             Spacer(modifier = Modifier.height(18.dp))
             Text(
-                text = "Camera R 1.0.0",
+                text = "Camera R 2.0.0",
                 color = Color.White.copy(alpha = 0.3f),
                 fontSize = 11.sp
             )

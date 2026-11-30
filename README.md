@@ -8,6 +8,11 @@ A native Android camera built for the **Redmi Note 10S** (and any Android 8+ pho
 
 > GitHub Actions builds every push to `main` and replaces the APK in the `latest` release.
 
+## Releases
+
+- **v2.0** — 3-frame noise reduction on every photo, Camera2 capture tuning, 1:1 / 3:4 / 16:9 / 21:9, ultra-wide and macro lenses, pinch-to-zoom viewer.
+- **latest** — rolling build of `main`, same stable download URL.
+
 ---
 
 ## What it does
