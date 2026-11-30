@@ -609,14 +609,6 @@ fun CameraScreen() {
                     }
                     Spacer(modifier = Modifier.height(16.dp))
                 }
-
-                ModeSelector(mode = mode, enabled = !isBusy) { next ->
-                    if (!recording) {
-                        mode = next
-                        focusPoint = null
-                    }
-                }
-                Spacer(modifier = Modifier.height(12.dp))
             } else {
                 Text(
                     text = if (settings.videoQuality == "UHD") "4K" else "1080p",
@@ -679,6 +671,16 @@ fun CameraScreen() {
                         },
                         enabled = !isBusy && capabilities.hasFront
                     )
+                }
+            }
+
+            if (!recording) {
+                Spacer(modifier = Modifier.height(14.dp))
+                ModeSelector(mode = mode, enabled = !isBusy) { next ->
+                    if (!recording) {
+                        mode = next
+                        focusPoint = null
+                    }
                 }
             }
 
