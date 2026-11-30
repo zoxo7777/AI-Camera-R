@@ -71,4 +71,5 @@ jobs:
             *.png
             captured/**
             logcat.txt
+            aspect_log.txt
           retention-days: 14
