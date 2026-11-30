@@ -25,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -37,6 +38,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -339,9 +341,16 @@ fun ViewerDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val bitmap by produceState<Bitmap?>(initialValue = null, uri) {
+    val isVideo = remember(uri) {
+        context.contentResolver.getType(uri)?.startsWith("video") == true
+    }
+    val bitmap by produceState<Bitmap?>(initialValue = null, uri, isVideo) {
         value = withContext(Dispatchers.IO) {
-            MediaSaver.openBitmap(context.contentResolver, uri)
+            if (isVideo) {
+                MediaSaver.openVideoFrame(context, uri)
+            } else {
+                MediaSaver.openBitmap(context.contentResolver, uri)
+            }
         }
     }
 
@@ -372,6 +381,31 @@ fun ViewerDialog(
                     fontSize = 13.sp,
                     modifier = Modifier.align(Alignment.Center)
                 )
+            }
+
+            if (isVideo) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(66.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x99000000))
+                        .clickable {
+                            val intent = Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(uri, "video/mp4")
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(intent)
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = "Play video",
+                        tint = Color.White,
+                        modifier = Modifier.size(34.dp)
+                    )
+                }
             }
 
             Row(

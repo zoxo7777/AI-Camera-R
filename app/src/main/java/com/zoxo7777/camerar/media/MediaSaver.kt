@@ -94,4 +94,16 @@ object MediaSaver {
             resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
         }.getOrNull()
     }
+
+    fun openVideoFrame(context: Context, uri: Uri): Bitmap? {
+        return runCatching {
+            val retriever = android.media.MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(context, uri)
+                retriever.getFrameAtTime(0)
+            } finally {
+                retriever.release()
+            }
+        }.getOrNull()
+    }
 }

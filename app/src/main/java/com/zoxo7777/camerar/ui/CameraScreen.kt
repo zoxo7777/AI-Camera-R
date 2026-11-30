@@ -98,7 +98,18 @@ fun CameraScreen() {
     val haptics = LocalHapticFeedback.current
 
     val store = remember { SettingsStore(context) }
-    val capabilities = remember { Capabilities.load(context) }
+    val capabilities = remember {
+        runCatching { Capabilities.load(context) }.getOrElse {
+            com.zoxo7777.camerar.camera.DeviceCapabilities(
+                maxPhotoMp = 12,
+                maxJpegSize = null,
+                has64Mp = false,
+                hasFlash = true,
+                hasFront = true,
+                video = emptyMap()
+            )
+        }
+    }
     var settings by remember { mutableStateOf(store.load()) }
     var lastShot by remember { mutableStateOf(store.lastUri) }
     var thumbnail by remember { mutableStateOf<Bitmap?>(null) }
@@ -262,7 +273,7 @@ fun CameraScreen() {
                         when (event) {
                             is VideoRecordEvent.Start -> {
                                 recording = true
-                                playShutterFeedback()
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             }
                             is VideoRecordEvent.Pause -> paused = true
                             is VideoRecordEvent.Resume -> paused = false
@@ -480,7 +491,8 @@ fun CameraScreen() {
                 GlassIconButton(
                     icon = Icons.Rounded.Settings,
                     contentDescription = "Settings",
-                    onClick = { settingsOpen = true }
+                    onClick = { settingsOpen = true },
+                    enabled = !recording && !isBusy
                 )
             }
 

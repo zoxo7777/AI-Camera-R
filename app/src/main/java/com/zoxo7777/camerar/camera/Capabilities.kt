@@ -7,6 +7,7 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.MediaCodecList
 import android.media.MediaFormat
+import android.os.Build
 import android.util.Size
 
 data class DeviceCapabilities(
@@ -40,8 +41,15 @@ object Capabilities {
         }
         val chars = back
         val map = chars?.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-        val jpegSizes = map?.getOutputSizes(ImageFormat.JPEG).orEmpty()
-        val maxJpeg = jpegSizes.maxByOrNull { it.width.toLong() * it.height } ?: Size(4000, 3000)
+        val jpegSizes = map?.getOutputSizes(ImageFormat.JPEG).orEmpty().toList()
+        val highResSizes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            chars?.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION)
+                ?.getOutputSizes(ImageFormat.JPEG)?.toList().orEmpty()
+        } else {
+            emptyList()
+        }
+        val maxJpeg = (jpegSizes + highResSizes).maxByOrNull { it.width.toLong() * it.height }
+            ?: Size(4000, 3000)
         val mp = ((maxJpeg.width.toLong() * maxJpeg.height) / 1_000_000L).toInt()
 
         val video = mapOf(
@@ -61,7 +69,8 @@ object Capabilities {
         )
     }
 
-    fun maxJpegSize(context: Context): Size? = load(context).maxJpegSize
+    fun maxJpegSize(context: Context): Size? =
+        runCatching { load(context).maxJpegSize }.getOrNull()
 
     private fun supportsVideo(chars: CameraCharacteristics?, width: Int, height: Int, fps: Int): Boolean {
         if (chars == null) return false

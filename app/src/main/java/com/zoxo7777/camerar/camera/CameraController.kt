@@ -98,39 +98,66 @@ class CameraController(
         try {
             when (mode) {
                 CaptureMode.VIDEO -> {
-                    val recorder = Recorder.Builder()
-                        .setQualitySelector(
-                            QualitySelector.fromOrderedList(
-                                listOf(quality),
-                                FallbackStrategy.lowerQualityOrHigherThan(Quality.FHD)
-                            )
-                        )
-                        .setTargetVideoEncodingBitRate(if (quality == Quality.UHD) 48_000_000 else 24_000_000)
+                    fun makePreview(): Preview = Preview.Builder()
+                        .setResolutionSelector(resolutionSelector(aspect))
                         .build()
-                    val builder = VideoCapture.Builder(recorder)
-                    if (fps >= 60) {
-                        builder.setTargetFrameRate(Range(60, 60))
+                        .also { it.setSurfaceProvider(previewSurface.surfaceProvider) }
+
+                    fun makeCapture(targetFps: Int?): VideoCapture<Recorder> {
+                        val recorder = Recorder.Builder()
+                            .setQualitySelector(
+                                QualitySelector.fromOrderedList(
+                                    listOf(quality),
+                                    FallbackStrategy.lowerQualityOrHigherThan(Quality.FHD)
+                                )
+                            )
+                            .setTargetVideoEncodingBitRate(
+                                if (quality == Quality.UHD) 48_000_000 else 24_000_000
+                            )
+                            .build()
+                        val builder = VideoCapture.Builder(recorder)
+                        if (targetFps != null) {
+                            builder.setTargetFrameRate(Range(targetFps, targetFps))
+                        }
+                        if (stabilize) {
+                            builder.setVideoStabilizationEnabled(true)
+                        }
+                        return builder.build()
                     }
-                    if (stabilize) {
-                        builder.setVideoStabilizationEnabled(true)
+
+                    val primary = makeCapture(if (fps >= 60) 60 else null)
+                    videoCapture = primary
+                    camera = try {
+                        cameraProvider.bindToLifecycle(owner, selector, preview, primary)
+                    } catch (first: Exception) {
+                        // A few HALs reject an explicit frame-rate range even when the
+                        // encoder advertises it. Retry with the plain quality profile.
+                        cameraProvider.unbindAll()
+                        val retryPreview = makePreview()
+                        val retryCapture = makeCapture(null)
+                        videoCapture = retryCapture
+                        cameraProvider.bindToLifecycle(owner, selector, retryPreview, retryCapture)
                     }
-                    val capture = builder.build()
-                    videoCapture = capture
-                    camera = cameraProvider.bindToLifecycle(owner, selector, preview, capture)
                 }
 
                 CaptureMode.PHOTO, CaptureMode.NIGHT, CaptureMode.PRO -> {
-                    val builder = ImageCapture.Builder()
-                        .setCaptureMode(
-                            if (mode == CaptureMode.PRO) ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY
-                            else ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY
-                        )
-                        .setFlashMode(flash.toCameraX())
-                    if (mode == CaptureMode.PRO) {
-                        val maxSize = Capabilities.maxJpegSize(context)
+                    fun buildCapture(preferHighResolution: Boolean): ImageCapture {
+                        val builder = ImageCapture.Builder()
+                            .setCaptureMode(
+                                if (mode == CaptureMode.PRO) ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY
+                                else ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY
+                            )
+                            .setFlashMode(flash.toCameraX())
+                        val maxSize = if (preferHighResolution) Capabilities.maxJpegSize(context) else null
                         if (maxSize != null) {
                             builder.setResolutionSelector(
                                 ResolutionSelector.Builder()
+                                    .setAllowedResolutionMode(
+                                        ResolutionSelector.PREFER_HIGHER_RESOLUTION_OVER_CAPTURE_RATE
+                                    )
+                                    .setAspectRatioStrategy(
+                                        AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
+                                    )
                                     .setResolutionStrategy(
                                         ResolutionStrategy(
                                             maxSize,
@@ -142,12 +169,26 @@ class CameraController(
                         } else {
                             builder.setResolutionSelector(resolutionSelector(aspect))
                         }
-                    } else {
-                        builder.setResolutionSelector(resolutionSelector(aspect))
+                        return builder.build()
                     }
-                    val capture = builder.build()
-                    imageCapture = capture
-                    camera = cameraProvider.bindToLifecycle(owner, selector, preview, capture)
+
+                    val primary = buildCapture(mode == CaptureMode.PRO)
+                    imageCapture = primary
+                    camera = try {
+                        cameraProvider.bindToLifecycle(owner, selector, preview, primary)
+                    } catch (first: Exception) {
+                        if (mode != CaptureMode.PRO) throw first
+                        // High-resolution stream rejected by the HAL: fall back to the
+                        // normal still pipeline rather than leaving a black screen.
+                        cameraProvider.unbindAll()
+                        val retryPreview = Preview.Builder()
+                            .setResolutionSelector(resolutionSelector(aspect))
+                            .build()
+                            .also { it.setSurfaceProvider(previewSurface.surfaceProvider) }
+                        val retryCapture = buildCapture(false)
+                        imageCapture = retryCapture
+                        cameraProvider.bindToLifecycle(owner, selector, retryPreview, retryCapture)
+                    }
                 }
             }
         } catch (e: Exception) {
