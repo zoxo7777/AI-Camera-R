@@ -3,6 +3,7 @@ package com.zoxo7777.camerar.camera
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.util.Log
 import android.util.Range
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
@@ -41,7 +42,8 @@ data class BindResult(
     val zoomMin: Float,
     val zoomMax: Float,
     val exposureMin: Int,
-    val exposureMax: Int
+    val exposureMax: Int,
+    val videoFellBackTo30: Boolean = false
 )
 
 class CameraController(
@@ -95,6 +97,8 @@ class CameraController(
             .build()
         preview.setSurfaceProvider(previewSurface.surfaceProvider)
 
+        var videoFellBack = false
+
         try {
             when (mode) {
                 CaptureMode.VIDEO -> {
@@ -131,7 +135,9 @@ class CameraController(
                         cameraProvider.bindToLifecycle(owner, selector, preview, primary)
                     } catch (first: Exception) {
                         // A few HALs reject an explicit frame-rate range even when the
-                        // encoder advertises it. Retry with the plain quality profile.
+                        // encoder advertises it. Retry at the default rate and say so.
+                        videoFellBack = fps >= 60
+                        Log.w("CameraR", "60 fps bind rejected, falling back to default", first)
                         cameraProvider.unbindAll()
                         val retryPreview = makePreview()
                         val retryCapture = makeCapture(null)
@@ -202,7 +208,8 @@ class CameraController(
             zoomMin = zoomState?.minZoomRatio ?: 1f,
             zoomMax = zoomState?.maxZoomRatio ?: 1f,
             exposureMin = exposureState?.exposureCompensationRange?.lower ?: 0,
-            exposureMax = exposureState?.exposureCompensationRange?.upper ?: 0
+            exposureMax = exposureState?.exposureCompensationRange?.upper ?: 0,
+            videoFellBackTo30 = videoFellBack
         )
     }
 

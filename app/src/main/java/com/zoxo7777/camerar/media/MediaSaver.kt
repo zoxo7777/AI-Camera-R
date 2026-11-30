@@ -106,4 +106,25 @@ object MediaSaver {
             }
         }.getOrNull()
     }
+
+    /** Measured frame rate of a saved clip, or null when the platform cannot report it. */
+    fun videoFrameRate(context: Context, uri: Uri): Int? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
+        return runCatching {
+            val retriever = android.media.MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(context, uri)
+                val frames = retriever
+                    .extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT)
+                    ?.toLongOrNull() ?: return null
+                val durationMs = retriever
+                    .extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
+                    ?.toLongOrNull() ?: return null
+                if (frames <= 0 || durationMs <= 0) null
+                else (frames * 1000.0 / durationMs).toInt()
+            } finally {
+                retriever.release()
+            }
+        }.getOrNull()
+    }
 }

@@ -67,6 +67,15 @@ wait_count "savePhoto IMG_" 2 180
 sleep 2
 shot 05-after-night
 
+# Select 1080p 60 in settings
+python3 scripts/ui_tap.py desc Settings
+sleep 2
+python3 scripts/ui_tap.py text "1080p 60"
+sleep 2
+adb shell input keyevent 4
+sleep 2
+shot 05b-video-settings
+
 # Video record
 python3 scripts/ui_tap.py text VIDEO
 wait_for "bound mode=VIDEO" 40
@@ -78,6 +87,7 @@ python3 scripts/ui_tap.py desc "Stop recording"
 wait_for "savePhoto VID_" 60
 sleep 2
 shot 07-after-video
+adb logcat -d -s CameraR:D | grep -E "fps=|fellBack" || true
 
 echo "=== files ==="
 adb shell ls -l /sdcard/DCIM/CameraR || true

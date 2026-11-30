@@ -5,8 +5,11 @@ import android.graphics.ImageFormat
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.hardware.camera2.params.StreamConfigurationMap
+import android.media.MediaCodec
 import android.media.MediaCodecList
 import android.media.MediaFormat
+import android.media.MediaRecorder
 import android.os.Build
 import android.util.Size
 
@@ -75,11 +78,36 @@ object Capabilities {
     private fun supportsVideo(chars: CameraCharacteristics?, width: Int, height: Int, fps: Int): Boolean {
         if (chars == null) return false
         val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return false
-        val sizes = map.getOutputSizes(SurfaceTexture::class.java) ?: return false
-        val size = sizes.firstOrNull { it.width == width && it.height == height } ?: return false
-        val minDuration = map.getOutputMinFrameDuration(SurfaceTexture::class.java, size)
+        val stream = findStream(map, width, height) ?: return false
+        if (!encoderSupports(width, height, fps)) return false
+        val minDuration = runCatching {
+            map.getOutputMinFrameDuration(stream.first, stream.second)
+        }.getOrDefault(0L)
         val streamOk = minDuration > 0 && minDuration <= (1_000_000_000L / fps) + 1_500_000L
-        return streamOk && encoderSupports(width, height, fps)
+        if (streamOk) return true
+        // 1080p60 is routinely under-reported. MIUI's Note 10S HAL advertises a 30 fps
+        // min frame duration for a stream its own camera app records at 60. Trust the
+        // encoder there and let the bind fall back, with a notice, if the camera refuses.
+        return fps >= 60 && width <= 1920 && height <= 1080
+    }
+
+    /** Some HALs only list video sizes for MediaRecorder/MediaCodec, not SurfaceTexture. */
+    private fun findStream(
+        map: StreamConfigurationMap,
+        width: Int,
+        height: Int
+    ): Pair<Class<*>, Size>? {
+        val classes = listOf(
+            SurfaceTexture::class.java,
+            MediaRecorder::class.java,
+            MediaCodec::class.java
+        )
+        for (cls in classes) {
+            val size = runCatching { map.getOutputSizes(cls) }.getOrNull()
+                ?.firstOrNull { it.width == width && it.height == height } ?: continue
+            return cls to size
+        }
+        return null
     }
 
     private fun encoderSupports(width: Int, height: Int, fps: Int): Boolean {
@@ -90,7 +118,17 @@ object Capabilities {
             val caps = runCatching { info.getCapabilitiesForType(MIME) }.getOrNull() ?: continue
             val video = caps.videoCapabilities ?: continue
             val sizeOk = runCatching { video.isSizeSupported(width, height) }.getOrDefault(false)
-            if (sizeOk && video.supportedFrameRates.upper >= fps) return true
+            if (!sizeOk) continue
+            if (runCatching { video.areSizeAndRateSupported(width, height, fps.toDouble()) }
+                    .getOrDefault(false)
+            ) {
+                return true
+            }
+            val forSize = runCatching { video.getSupportedFrameRatesFor(width, height) }.getOrNull()
+            if (forSize != null && forSize.upper >= fps) return true
+            // Per-size reporting is pessimistic on some encoders; the global range is
+            // good enough for 1080p, but never used to claim 4K60.
+            if (width <= 1920 && height <= 1080 && video.supportedFrameRates.upper >= fps) return true
         }
         return false
     }

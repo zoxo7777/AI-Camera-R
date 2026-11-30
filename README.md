@@ -24,7 +24,8 @@ A native Android camera built for the **Redmi Note 10S** (and any Android 8+ pho
 
 ### Video
 - **1080p 30 · 1080p 60 · 4K 30 · 4K 60** selectable chips.
-- Options are checked against both the camera stream and the H.264 encoder. Unsupported choices are shown disabled — the app never records silent 30fps and calls it 60.
+- **1080p 60 is enabled whenever the phone's H.264 encoder supports it**, even when MIUI's camera HAL under-reports the stream as 30 fps — which is exactly what happens on the Note 10S, whose stock camera records 1080p60. If the HAL then refuses the request, the app records at 30 and says so; it never calls 30 fps "60".
+- 4K 60 stays strict: it needs a dedicated 4K60 stream, and the Note 10S does not have one.
 - Pause / resume, torch while recording, stabilization toggle, optional audio.
 - Saves to `DCIM/CameraR`, playable everywhere.
 
@@ -40,7 +41,8 @@ A native Android camera built for the **Redmi Note 10S** (and any Android 8+ pho
 | Claim | Reality |
 |---|---|
 | 64MP stills | Yes, via the sensor's full-resolution JPEG stream. Enhance runs at full resolution when the heap allows; if a 64MP bitmap would not fit in memory the app saves the untouched 64MP capture and says so, rather than downscaling or dropping the shot. |
-| 4K 60 | The Note 10S (Helio G95) does **not** support 4K 60 recording. The chip is disabled and labelled "Not supported". 1080p 60 works if the encoder allows it. |
+| 1080p 60 | Supported on the Note 10S, as in the stock camera app. Enabled from the encoder's capabilities even if the HAL reports a 30 fps stream; a refused request falls back to 30 fps with an on-screen notice. |
+| 4K 60 | The Note 10S (Helio G95) does **not** support 4K 60 recording. The chip is disabled and labelled "Not supported". |
 | "AI" | Local computational photography — no cloud, no account, no network permission. |
 | Night mode | Real 3-frame merge, not a brightness filter. Hold still for about a second. |
 

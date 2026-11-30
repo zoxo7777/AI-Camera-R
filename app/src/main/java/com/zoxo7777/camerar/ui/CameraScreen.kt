@@ -221,7 +221,14 @@ fun CameraScreen() {
             controller.setZoom(zoom)
             controller.setFlash(flash)
             cameraReady = true
-            Log.d("CameraR", "bound mode=$mode ready for capture")
+            if (mode == CaptureMode.VIDEO && result.videoFellBackTo30) {
+                toast = "This camera refused 60 fps — recording at 30 fps"
+            }
+            Log.d(
+                "CameraR",
+                "bound mode=$mode fps=${settings.videoFps} " +
+                    "fellBack=${result.videoFellBackTo30} ready for capture"
+            )
         } else {
             Log.e("CameraR", "bind returned null for mode=$mode")
         }
@@ -306,8 +313,16 @@ fun CameraScreen() {
                                             thumbnail = withContext(Dispatchers.IO) {
                                                 MediaSaver.loadThumbnail(context, uri)
                                             }
-                                            toast = "Video saved"
-                                            Log.d("CameraR", "savePhoto VID_$stamp.mp4 -> $uri")
+                                            val measured = withContext(Dispatchers.IO) {
+                                                MediaSaver.videoFrameRate(context, uri)
+                                            }
+                                            toast = when {
+                                                measured == null -> "Video saved"
+                                                settings.videoFps >= 60 && measured < 50 ->
+                                                    "Saved at $measured fps — 60 fps wasn't available"
+                                                else -> "Video saved · $measured fps"
+                                            }
+                                            Log.d("CameraR", "savePhoto VID_$stamp.mp4 -> $uri fps=$measured")
                                         } else {
                                             toast = "Could not save video"
                                         }
