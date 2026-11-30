@@ -276,9 +276,9 @@ object PhotoProcessor {
         val gainB = IntArray(256) { (it * gains[2]).toInt().coerceIn(0, 255) }
 
         val scratch = IntArray(width)
-        val prevY = IntArray(width)
-        val curY = IntArray(width)
-        val nextY = IntArray(width)
+        var prevY = IntArray(width)
+        var curY = IntArray(width)
+        var nextY = IntArray(width)
         val chromaCb = Array(5) { IntArray(width) }
         val chromaCr = Array(5) { IntArray(width) }
         val outPx = IntArray(width)

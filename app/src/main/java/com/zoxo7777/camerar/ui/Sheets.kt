@@ -401,10 +401,11 @@ fun ViewerDialog(
     val transformState = rememberTransformableState { zoomChange, panChange, _ ->
         val next = (zoom * zoomChange).coerceIn(1f, 6f)
         zoom = next
+        val current = bitmap
         if (next <= 1.01f) {
             pan = Offset.Zero
-        } else if (bitmap != null) {
-            pan = clampPan(pan + panChange, maxPan(viewport, bitmap, next))
+        } else if (current != null) {
+            pan = clampPan(pan + panChange, maxPan(viewport, current, next))
         }
     }
 
